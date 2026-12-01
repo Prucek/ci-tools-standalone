@@ -9,6 +9,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"gopkg.in/yaml.v2"
 	"sigs.k8s.io/prow/pkg/flagutil"
+	"sigs.k8s.io/prow/pkg/github"
+	"sigs.k8s.io/prow/pkg/labels"
 )
 
 func TestAgenticFlags(t *testing.T) {
@@ -58,5 +60,51 @@ func TestAgenticConfigRejectsUnsupportedOptions(t *testing.T) {
 	for _, source := range []string{"mode: other", "mode: chai\ntimeout: 20m", "mode: chai\ntrusted_authors: [chai]"} {
 		var cfg AgenticConfig
 		require.Error(t, yaml.Unmarshal([]byte(source), &cfg))
+	}
+}
+
+func TestAgenticConfigBranches(t *testing.T) {
+	var cfg AgenticConfig
+	require.NoError(t, yaml.Unmarshal([]byte("mode: chai\nbranches: [release-4.18, release-4.19]"), &cfg))
+	require.Equal(t, []string{"release-4.18", "release-4.19"}, cfg.Branches)
+	require.True(t, cfg.enabledFor("release-4.18"))
+	require.False(t, cfg.enabledFor("main"))
+	require.True(t, AgenticConfig{Mode: "chai"}.enabledFor("main"), "no branch list keeps every entry branch")
+	require.False(t, AgenticConfig{Branches: []string{"main"}}.enabledFor("main"))
+	for _, source := range []string{"branches: [main]", "mode: chai\nbranches: ['']"} {
+		require.Error(t, yaml.Unmarshal([]byte(source), &cfg), source)
+	}
+}
+
+// TestAgenticBranchesKeepOtherBranchesTraditional enrolls Chai on one branch of an
+// entry that covers every branch: the others stay enrolled under the same trigger.
+func TestAgenticBranchesKeepOtherBranchesTraditional(t *testing.T) {
+	for _, mode := range []string{"auto", "lgtm"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newAgenticFixture(t, mode)
+			w := f.a.watcher
+			if mode == "lgtm" {
+				w = f.a.lgtmWatcher
+			}
+			entry := &w.config.Orgs[0].Repos[0]
+			entry.Branches = nil
+			entry.Mode.Agentic.Branches = []string{"release-4.18"}
+
+			cfg, enabled := f.a.repoConfig("org", "repo", "main")
+			require.False(t, enabled)
+			require.Equal(t, mode, cfg.Trigger, "the branch stays enrolled for traditional scheduling")
+			require.False(t, f.a.hasRepo("org", "other"))
+			require.True(t, f.a.hasRepo("org", "repo"))
+			_, enabled = f.a.repoConfig("org", "repo", "release-4.18")
+			require.True(t, enabled)
+
+			if mode == "lgtm" {
+				f.gh.pr.Labels = []github.Label{{Name: labels.LGTM}}
+			} else {
+				f.passFirstStage()
+			}
+			f.reconcile(t, nil)
+			require.Empty(t, f.gh.checks, "no Chai gate on a branch outside agentic.branches")
+		})
 	}
 }

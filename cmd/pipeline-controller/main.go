@@ -532,7 +532,7 @@ func (cw *clientWrapper) handleIssueComment(l *logrus.Entry, event github.IssueC
 			cfg, enrolled = cw.lgtmWatcher.getConfig()[org][repo]
 			cfg.Trigger = "lgtm"
 		}
-		if !enrolled || !isBranchEnabled(cfg.Branches, pr.Base.Ref) || cfg.Agentic.enabled() {
+		if !enrolled || !isBranchEnabled(cfg.Branches, pr.Base.Ref) || cfg.Agentic.enabledFor(pr.Base.Ref) {
 			return
 		}
 		cfg.ProgressComment = cfg.ProgressComment && !pr.Draft
