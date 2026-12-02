@@ -12,16 +12,25 @@ import (
 )
 
 // AgenticConfig hands second-stage execution to Chai without changing the fallback trigger.
+// Branches narrows the handoff to some of the entry's branches; the others keep
+// traditional scheduling under the same trigger. Empty means all of them.
 type AgenticConfig struct {
-	Mode string `yaml:"mode,omitempty"`
+	Mode     string   `yaml:"mode,omitempty"`
+	Branches []string `yaml:"branches,omitempty"`
 }
 
 func (a AgenticConfig) enabled() bool { return a.Mode == "chai" }
 
+// enabledFor reports whether Chai owns second-stage dispatch on the branch.
+func (a AgenticConfig) enabledFor(branch string) bool {
+	return a.enabled() && isBranchEnabled(a.Branches, branch)
+}
+
 func (a *AgenticConfig) UnmarshalYAML(unmarshal func(interface{}) error) error {
 	var raw struct {
-		Mode  string                 `yaml:"mode,omitempty"`
-		Extra map[string]interface{} `yaml:",inline"`
+		Mode     string                 `yaml:"mode,omitempty"`
+		Branches []string               `yaml:"branches,omitempty"`
+		Extra    map[string]interface{} `yaml:",inline"`
 	}
 	if err := unmarshal(&raw); err != nil {
 		return err
@@ -30,8 +39,17 @@ func (a *AgenticConfig) UnmarshalYAML(unmarshal func(interface{}) error) error {
 		return fmt.Errorf("unsupported repository agentic option %q; timeout and trusted authors are controller flags", key)
 	}
 	a.Mode = raw.Mode
+	a.Branches = raw.Branches
 	if a.Mode != "" && !a.enabled() {
 		return fmt.Errorf("unsupported agentic mode %q", a.Mode)
+	}
+	if len(a.Branches) > 0 && !a.enabled() {
+		return fmt.Errorf("agentic branches require agentic mode %q", "chai")
+	}
+	for _, branch := range a.Branches {
+		if branch == "" {
+			return fmt.Errorf("agentic branches must not be empty")
+		}
 	}
 	return nil
 }
@@ -192,6 +210,10 @@ func pipelineBranchConfig(main, lgtm *watcher, org, repo, branch string) RepoCon
 		if cfg, ok := w.getConfig()[org][repo]; ok && isBranchEnabled(cfg.Branches, branch) {
 			if i == 1 {
 				cfg.Trigger = "lgtm"
+			}
+			if !cfg.Agentic.enabledFor(branch) {
+				// Outside agentic.branches the entry schedules traditionally.
+				cfg.Agentic = AgenticConfig{}
 			}
 			return cfg
 		}

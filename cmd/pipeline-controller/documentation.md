@@ -286,6 +286,20 @@ Enable Chai in the main or LGTM enrollment configuration:
   mode: {trigger: auto, agentic: {mode: chai}}
 ```
 
+`agentic.branches` narrows the handoff to some of the entry's branches. The
+entry's other branches stay enrolled under the same trigger with traditional
+scheduling, so one entry can hand GA release branches to Chai while `main` keeps
+its current behavior. Omitted or empty means every branch the entry enables.
+A repository has one entry per configuration file, so use this rather than a
+second entry for the same repository.
+
+```yaml
+- name: example
+  mode:
+    trigger: lgtm
+    agentic: {mode: chai, branches: [release-4.20, release-4.21]}
+```
+
 Requires GitHub App authentication, `--agentic-trusted-author=<chai-login>`
 (repeatable) and optional `--agentic-timeout=20m`. There is no storage requirement.
 Custom Chai logins also need separate gate-marking permission.
